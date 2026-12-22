@@ -1,0 +1,90 @@
+name: secondhand-marketplace
+
+
+x-db: &db
+  image: postgres:16-alpine
+  restart: unless-stopped
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -U postgres"]
+    interval: 3s
+    timeout: 3s
+    retries: 20
+
+x-service-env: &service-env
+  JWT_SECRET: ${JWT_SECRET:-dev-jwt-secret-change-me}
+  INTERNAL_API_KEY: ${INTERNAL_API_KEY:-dev-internal-key}
+
+services:
+  user-db:
+    <<: *db
+    environment: { POSTGRES_DB: users, POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-postgres}" }
+    volumes: [user-data:/var/lib/postgresql/data]
+
+  listing-db:
+    <<: *db
+    environment: { POSTGRES_DB: listings, POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-postgres}" }
+    volumes: [listing-data:/var/lib/postgresql/data]
+
+  order-db:
+    <<: *db
+    environment: { POSTGRES_DB: orders, POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-postgres}" }
+    volumes: [order-data:/var/lib/postgresql/data]
+
+  message-db:
+    <<: *db
+    environment: { POSTGRES_DB: messages, POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-postgres}" }
+    volumes: [message-data:/var/lib/postgresql/data]
+
+  user-service:
+    build: ./services/user-service
+    restart: unless-stopped
+    environment:
+      <<: *service-env
+      DATABASE_URL: postgresql+psycopg2://postgres:${POSTGRES_PASSWORD:-postgres}@user-db:5432/users
+    depends_on:
+      user-db: { condition: service_healthy }
+
+  listing-service:
+    build: ./services/listing-service
+    restart: unless-stopped
+    environment:
+      <<: *service-env
+      DATABASE_URL: postgresql+psycopg2://postgres:${POSTGRES_PASSWORD:-postgres}@listing-db:5432/listings
+      USER_SERVICE_URL: http://user-service:8000
+    depends_on:
+      listing-db: { condition: service_healthy }
+
+  order-service:
+    build: ./services/order-service
+    restart: unless-stopped
+    environment:
+      <<: *service-env
+      DATABASE_URL: postgresql+psycopg2://postgres:${POSTGRES_PASSWORD:-postgres}@order-db:5432/orders
+      LISTING_SERVICE_URL: http://listing-service:8000
+      MESSAGE_SERVICE_URL: http://message-service:8000
+    depends_on:
+      order-db: { condition: service_healthy }
+
+  message-service:
+    build: ./services/message-service
+    restart: unless-stopped
+    environment:
+      <<: *service-env
+      DATABASE_URL: postgresql+psycopg2://postgres:${POSTGRES_PASSWORD:-postgres}@message-db:5432/messages
+      USER_SERVICE_URL: http://user-service:8000
+    depends_on:
+      message-db: { condition: service_healthy }
+
+  gateway:
+    build:
+      context: .
+      dockerfile: gateway/Dockerfile
+    restart: unless-stopped
+    ports: ["${GATEWAY_PORT:-8000}:80"]
+    depends_on: [user-service, listing-service, order-service, message-service]
+
+volumes:
+  user-data:
+  listing-data:
+  order-data:
+  message-data:
